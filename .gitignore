@@ -1,0 +1,24 @@
+# Build
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+.cxx/
+
+# The Gura model ships as split parts under app/src/main/assets/models/
+# (gura_talk_v2.onnx.part0*) and is concatenated on-device at first run.
+# Those parts ARE committed. Ignore any locally reassembled single file.
+app/src/main/assets/models/gura_talk_v2.onnx
+*.onnx
+
+# But DO keep the committed split parts despite the *.onnx rule above:
+!app/src/main/assets/models/gura_talk_v2.onnx.part00
+!app/src/main/assets/models/gura_talk_v2.onnx.part01
+!app/src/main/assets/models/gura_talk_v2.onnx.part02
+
+# Python validation scratch
+tools/.venv/
+__pycache__/

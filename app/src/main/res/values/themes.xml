@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GuraTTS" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/teal_primary</item>
+        <item name="colorPrimaryContainer">@color/teal_container</item>
+        <item name="colorSecondary">@color/coral</item>
+    </style>
+</resources>
