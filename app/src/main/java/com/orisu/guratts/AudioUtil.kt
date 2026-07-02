@@ -56,8 +56,14 @@ object AudioUtil {
             if (written <= 0) break
             off += written
         }
-        // Let the buffered tail finish, then release.
-        try { Thread.sleep(120) } catch (_: InterruptedException) {}
+        // Wait until the playback head actually reaches the end (or stop() is
+        // called from another thread), so the buffered tail isn't cut off.
+        try {
+            while (current === track && track.playbackHeadPosition < pcm.size) {
+                Thread.sleep(30)
+            }
+        } catch (_: Exception) {
+        }
         synchronized(this) {
             if (current === track) {
                 try { track.stop() } catch (_: Exception) {}

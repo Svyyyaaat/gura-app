@@ -5,33 +5,48 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Ensures all model files are present in the app's files dir:
- *  - Gura net_g: bundled in the APK as split asset parts, concatenated here.
- *  - MMS TTS + ContentVec: downloaded once from public HuggingFace mirrors
- *    (free, no API key, no rate limiting), then used fully offline.
+ *  - Gura voice models (net_g): bundled in the APK as split asset parts,
+ *    concatenated here on first run.
+ *  - ContentVec + RMVPE: downloaded once from public HuggingFace mirrors
+ *    (free, no API key), then used fully offline.
+ * Edge TTS needs no model download (network service).
  */
 class ModelManager(private val ctx: Context) {
 
     companion object {
-        const val MMS_URL = "https://huggingface.co/Xenova/mms-tts-eng/resolve/main/onnx/model.onnx"
-        const val VEC_URL = "https://huggingface.co/DogManTC/test-rvc-onnx/resolve/main/vec-768-layer-12.onnx"
-        const val MMS_BYTES = 114_258_806L
+        const val VEC_URL =
+            "https://huggingface.co/DogManTC/test-rvc-onnx/resolve/main/vec-768-layer-12.onnx"
         const val VEC_BYTES = 377_655_729L
-        val GURA_PARTS = listOf(
-            "models/gura_talk_v2.onnx.part00",
-            "models/gura_talk_v2.onnx.part01",
-            "models/gura_talk_v2.onnx.part02"
+        const val RMVPE_URL =
+            "https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/main/rmvpe.onnx"
+        const val RMVPE_BYTES = 361_688_443L
+        const val GURA_BYTES = 110_376_127L
+
+        /** Voice models bundled as split assets: display name -> asset base name. */
+        val VOICE_MODELS = linkedMapOf(
+            "GuraTalkV2" to "gura_talk_v2",
+            "GuraWhisperV4 (660ep)" to "gura_whisper_v4"
         )
     }
 
-    val guraPath: String get() = File(ctx.filesDir, "gura_talk_v2.onnx").absolutePath
-    val mmsPath: String get() = File(ctx.filesDir, "mms_model.onnx").absolutePath
     val vecPath: String get() = File(ctx.filesDir, "vec.onnx").absolutePath
+    val rmvpePath: String get() = File(ctx.filesDir, "rmvpe.onnx").absolutePath
+    fun voiceModelPath(base: String): String =
+        File(ctx.filesDir, "$base.onnx").absolutePath
 
-    fun vocabJson(): String =
-        ctx.assets.open("mms/vocab.json").bufferedReader().use { it.readText() }
+    /** 128x513 float32 LE mel filterbank (HTK scale) shipped in assets. */
+    fun melBasis(): FloatArray {
+        val bytes = ctx.assets.open("dsp/mel_filters_128x513.bin").use { it.readBytes() }
+        val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        val out = FloatArray(fb.remaining())
+        fb.get(out)
+        return out
+    }
 
     fun interface Progress {
         fun update(message: String, fraction: Float)
@@ -39,46 +54,53 @@ class ModelManager(private val ctx: Context) {
 
     /** Idempotent. Throws on hard failure (e.g. no network on first run). */
     fun ensureModels(progress: Progress) {
-        // 1) Gura: concatenate bundled asset parts.
-        val gura = File(guraPath)
-        if (!gura.exists() || gura.length() < 100_000_000L) {
-            progress.update("Preparing Gura voice model…", 0f)
-            FileOutputStream(gura).use { out ->
-                var done = 0L
-                val total = 110_376_127L
-                for (part in GURA_PARTS) {
-                    ctx.assets.open(part).use { input ->
-                        val buf = ByteArray(1 shl 20)
-                        while (true) {
-                            val r = input.read(buf)
-                            if (r < 0) break
-                            out.write(buf, 0, r)
-                            done += r
-                            progress.update("Preparing Gura voice model…", done.toFloat() / total)
-                        }
+        // Clean up files from the previous app version.
+        File(ctx.filesDir, "mms_model.onnx").delete()
+
+        for ((label, base) in VOICE_MODELS) {
+            val dest = File(voiceModelPath(base))
+            if (dest.length() < GURA_BYTES) {
+                assembleParts(dest, base, "Preparing $label…", progress)
+            }
+        }
+        ensureDownload(File(vecPath), VEC_URL, VEC_BYTES, "Downloading voice encoder…", progress)
+        ensureDownload(File(rmvpePath), RMVPE_URL, RMVPE_BYTES, "Downloading pitch model…", progress)
+    }
+
+    fun ready(): Boolean =
+        VOICE_MODELS.values.all { File(voiceModelPath(it)).length() >= GURA_BYTES } &&
+            File(vecPath).length() > 200_000_000L &&
+            File(rmvpePath).length() > 200_000_000L
+
+    private fun assembleParts(dest: File, base: String, label: String, progress: Progress) {
+        val parts = ctx.assets.list("models")!!
+            .filter { it.startsWith("$base.onnx.part") }
+            .sorted()
+        check(parts.isNotEmpty()) { "missing bundled model parts for $base" }
+        val tmp = File(dest.absolutePath + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            var done = 0L
+            for (part in parts) {
+                ctx.assets.open("models/$part").use { input ->
+                    val buf = ByteArray(1 shl 20)
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r < 0) break
+                        out.write(buf, 0, r)
+                        done += r
+                        progress.update(label, done.toFloat() / GURA_BYTES)
                     }
                 }
             }
         }
-
-        // 2) MMS TTS model.
-        ensureDownload(File(mmsPath), MMS_URL, MMS_BYTES, "Downloading TTS model (MMS)…", progress)
-
-        // 3) ContentVec.
-        ensureDownload(File(vecPath), VEC_URL, VEC_BYTES, "Downloading voice encoder…", progress)
+        check(tmp.length() == GURA_BYTES) { "model $base assembled to wrong size ${tmp.length()}" }
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true); tmp.delete()
+        }
     }
 
-    fun ready(): Boolean =
-        File(guraPath).length() > 100_000_000L &&
-            File(mmsPath).length() > 50_000_000L &&
-            File(vecPath).length() > 200_000_000L
-
     private fun ensureDownload(
-        dest: File,
-        url: String,
-        expected: Long,
-        label: String,
-        progress: Progress
+        dest: File, url: String, expected: Long, label: String, progress: Progress
     ) {
         if (dest.exists() && dest.length() >= expected - 4096) return
         progress.update(label, 0f)
@@ -89,7 +111,6 @@ class ModelManager(private val ctx: Context) {
             conn.readTimeout = 60000
             conn.instanceFollowRedirects = true
             conn.connect()
-            // Manually follow a redirect to a different host/protocol if needed.
             var redirects = 0
             while (conn.responseCode in 300..399 && redirects < 5) {
                 val loc = conn.getHeaderField("Location") ?: break
@@ -100,6 +121,7 @@ class ModelManager(private val ctx: Context) {
                 conn.connect()
                 redirects++
             }
+            check(conn.responseCode in 200..299) { "$label HTTP ${conn.responseCode}" }
             val total = if (conn.contentLengthLong > 0) conn.contentLengthLong else expected
             conn.inputStream.use { input ->
                 FileOutputStream(tmp).use { out ->
@@ -122,9 +144,9 @@ class ModelManager(private val ctx: Context) {
         } finally {
             conn.disconnect()
         }
+        check(tmp.length() >= expected - 4096) { "$label incomplete (${tmp.length()} bytes)" }
         if (!tmp.renameTo(dest)) {
-            tmp.copyTo(dest, overwrite = true)
-            tmp.delete()
+            tmp.copyTo(dest, overwrite = true); tmp.delete()
         }
     }
 }

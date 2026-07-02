@@ -8,16 +8,11 @@ local.properties
 captures/
 .cxx/
 
-# The Gura model ships as split parts under app/src/main/assets/models/
-# (gura_talk_v2.onnx.part0*) and is concatenated on-device at first run.
-# Those parts ARE committed. Ignore any locally reassembled single file.
-app/src/main/assets/models/gura_talk_v2.onnx
+# The Gura voice models ship as split parts under app/src/main/assets/models/
+# (*.onnx.part0*) and are concatenated on-device at first run. Those parts ARE
+# committed. Ignore any locally reassembled single .onnx file.
 *.onnx
-
-# But DO keep the committed split parts despite the *.onnx rule above:
-!app/src/main/assets/models/gura_talk_v2.onnx.part00
-!app/src/main/assets/models/gura_talk_v2.onnx.part01
-!app/src/main/assets/models/gura_talk_v2.onnx.part02
+!app/src/main/assets/models/*.onnx.part0*
 
 # Python validation scratch
 tools/.venv/

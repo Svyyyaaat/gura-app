@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Gura TTS</string>
-    <string name="subtitle">Type text, hear it read in Gawr Gura\'s voice. Fully on-device.</string>
+    <string name="subtitle">Type text, hear it read in Gawr Gura\'s voice. Edge TTS base + on-device RVC conversion.</string>
     <string name="hint">Type or paste text here…</string>
+    <string name="voice_label">Base voice (Edge TTS)</string>
+    <string name="model_label">Gura model</string>
     <string name="pitch_label">Pitch: %s semitones</string>
     <string name="speak">Speak</string>
     <string name="save_share">Save / Share WAV</string>
@@ -11,7 +13,7 @@
     <string name="loading_models">Loading models…</string>
     <string name="ready">Ready.</string>
     <string name="setup_failed">Setup failed: %s. Check your connection and reopen the app.</string>
-    <string name="loading_models_note">First run downloads ~490 MB once, then works offline.</string>
+    <string name="loading_models_note">First run downloads ~740 MB of models once (Wi-Fi recommended).</string>
 
     <string name="enter_text">Please enter some text.</string>
     <string name="not_ready">Models are still loading…</string>

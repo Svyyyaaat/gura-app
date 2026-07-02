@@ -1,13 +1,13 @@
 package com.orisu.guratts
 
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -21,6 +21,8 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     private lateinit var input: EditText
+    private lateinit var voiceSpinner: Spinner
+    private lateinit var modelSpinner: Spinner
     private lateinit var pitchBar: SeekBar
     private lateinit var pitchLabel: TextView
     private lateinit var speakBtn: Button
@@ -29,18 +31,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progress: ProgressBar
 
     private lateinit var models: ModelManager
-
-    private var tts: MmsTts? = null
+    private lateinit var edgeTts: EdgeTts
     private var pipeline: GuraPipeline? = null
 
     @Volatile private var busy = false
-    private var lastWav: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         input = findViewById(R.id.input)
+        voiceSpinner = findViewById(R.id.voice)
+        modelSpinner = findViewById(R.id.model)
         pitchBar = findViewById(R.id.pitch)
         pitchLabel = findViewById(R.id.pitchLabel)
         speakBtn = findViewById(R.id.speak)
@@ -49,20 +51,23 @@ class MainActivity : AppCompatActivity() {
         progress = findViewById(R.id.progress)
 
         models = ModelManager(this)
+        edgeTts = EdgeTts(cacheDir)
 
-        pitchBar.max = 24 // maps to -12..+12
-        pitchBar.progress = 19 // default +7
+        voiceSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, EdgeTts.VOICES
+        )
+        modelSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            ModelManager.VOICE_MODELS.keys.toList()
+        )
+
+        pitchBar.max = 24            // -12..+12
+        pitchBar.progress = 12       // default 0 (AnaNeural already sits in Gura's register)
         updatePitchLabel()
         pitchBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) = updatePitchLabel()
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        input.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) {}
         })
 
         speakBtn.setOnClickListener { run(save = false) }
@@ -82,6 +87,8 @@ class MainActivity : AppCompatActivity() {
     private fun setControlsEnabled(enabled: Boolean) {
         speakBtn.isEnabled = enabled
         saveBtn.isEnabled = enabled
+        voiceSpinner.isEnabled = enabled
+        modelSpinner.isEnabled = enabled
     }
 
     private fun setProgress(message: String, fraction: Float) {
@@ -105,8 +112,8 @@ class MainActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     models.ensureModels { msg, frac -> setProgress(msg, frac) }
                     setProgress(getString(R.string.loading_models), -1f)
-                    tts = MmsTts(models.mmsPath, models.vocabJson())
-                    pipeline = GuraPipeline(models.vecPath, models.guraPath)
+                    val rmvpe = Rmvpe(models.rmvpePath, models.melBasis())
+                    pipeline = GuraPipeline(models.vecPath, rmvpe)
                 }
                 setProgress(getString(R.string.ready), 1f)
                 runOnUiThread { progress.visibility = View.GONE }
@@ -124,28 +131,29 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.enter_text, Toast.LENGTH_SHORT).show()
             return
         }
-        val t = tts
-        val p = pipeline
-        if (t == null || p == null) {
+        val p = pipeline ?: run {
             Toast.makeText(this, R.string.not_ready, Toast.LENGTH_SHORT).show()
             return
         }
         busy = true
         setControlsEnabled(false)
         val key = pitchSemitones()
+        val voice = voiceSpinner.selectedItem as String
+        val modelBase = ModelManager.VOICE_MODELS.values.toList()[modelSpinner.selectedItemPosition]
         lifecycleScope.launch {
             try {
                 val audio = withContext(Dispatchers.Default) {
+                    p.loadVoiceModel(models.voiceModelPath(modelBase))
                     val chunks = TextChunker.chunk(text)
                     val parts = ArrayList<FloatArray>(chunks.size)
                     val gap = FloatArray((p.outputSampleRate * 0.12f).toInt())
                     for ((i, chunk) in chunks.withIndex()) {
                         setProgress(
                             getString(R.string.synthesizing, i + 1, chunks.size),
-                            (i.toFloat() / chunks.size)
+                            i.toFloat() / chunks.size
                         )
-                        val base = t.synth(chunk)              // 16 kHz
-                        val gura = p.convert(base, key)        // 40 kHz
+                        val base = edgeTts.synth(chunk, voice)   // 16 kHz (network)
+                        val gura = p.convert(base, key)          // 40 kHz (on-device)
                         parts.add(gura)
                         if (i < chunks.size - 1) parts.add(gap)
                     }
@@ -161,7 +169,6 @@ class MainActivity : AppCompatActivity() {
                         AudioUtil.writeWav(f, audio, p.outputSampleRate)
                         f
                     }
-                    lastWav = out
                     shareWav(out)
                 } else {
                     withContext(Dispatchers.IO) {
@@ -205,7 +212,6 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         AudioUtil.stop()
-        tts?.close()
         pipeline?.close()
     }
 }

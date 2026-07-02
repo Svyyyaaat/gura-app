@@ -44,7 +44,7 @@ android {
     // The Gura model parts are already-compressed ONNX; do not re-compress them
     // so they can be streamed/concatenated cheaply on device.
     androidResources {
-        noCompress += listOf("part00", "part01", "part02", "onnx", "json")
+        noCompress += listOf("part00", "part01", "part02", "onnx", "bin")
     }
 
     packaging {
@@ -57,10 +57,13 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
